@@ -100,10 +100,13 @@ const API="https://script.google.com/macros/s/AKfycbzVtT-3_Ou6eF3-1M1APbQSlj_hdU
 const PURL=id=>"https://drive.google.com/thumbnail?id="+id+"&sz=w400";
 const CID=(()=>{try{let v=localStorage.getItem("acb-cid");if(!v){v="c"+Math.random().toString(36).slice(2,12)+Date.now().toString(36);localStorage.setItem("acb-cid",v)}return v}catch(e){return"c"+Math.random().toString(36).slice(2,12)}})();
 const getPin=()=>{try{return localStorage.getItem("acb-pin")||""}catch(e){return""}};
-async function apiGet(q){const r=await fetch(API+"?"+new URLSearchParams(q));const j=await r.json();if(j.error)throw{code:"tool_error",message:j.error};return j}
+async function apiGet(q){let r;try{r=await fetch(API+"?"+new URLSearchParams(q))}catch(e){throw{code:"network_error",message:String(e&&e.message||e)}}
+  let j;try{j=await r.json()}catch(e){throw{code:"bad_response",message:"HTTP "+r.status}}
+  if(j.error)throw{code:"tool_error",message:j.error};return j}
 async function apiPost(body){
   for(let i=0;i<2;i++){
-    const r=await fetch(API,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({...body,pin:getPin()})}),j=await r.json();
+    let r,j;try{r=await fetch(API,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({...body,pin:getPin()})})}catch(e){throw{code:"network_error",message:String(e&&e.message||e)}}
+    try{j=await r.json()}catch(e){throw{code:"bad_response",message:"HTTP "+r.status}}
     if(j.error==="pin_required"){const p=window.prompt("Enter the club code to make changes");if(!p)throw{code:"pin_required",message:"Club code needed"};try{localStorage.setItem("acb-pin",p)}catch(e){}continue}
     if(j.error)throw{code:j.error==="locked"?"locked":"tool_error",message:j.error};
     return j}
@@ -129,7 +132,7 @@ const mcpm={
     throw{code:"tool_error",message:"unsupported"}},
   invalidate(){if(vrefresh)vrefresh()},
   watchTool(srv,tool,input,handler,opts){
-    const run=async()=>{try{const payload=await apiGet({action:"values",range:input.range});handler({type:"data",result:{payload,cache:{storedAt:Date.now()}}})}catch(e){handler({type:"error",error:{code:"network_error",message:String(e&&e.message||e)}})}};
+    const run=async()=>{try{const payload=await apiGet({action:"values",range:input.range});handler({type:"data",result:{payload,cache:{storedAt:Date.now()}}})}catch(e){handler({type:"error",error:{code:(e&&e.code)||"network_error",message:String(e&&e.message||e)}})}};
     vrefresh=run;run();const id=setInterval(run,(opts&&opts.refetchInterval)||60000);return()=>clearInterval(id)}};
 window.__verify=async pw=>{try{const j=await apiPost({action:"verify",pw});return!!j.ok}catch(e){return false}};
 window.claude={async use(n){return n==="db"?dbm:n==="user"?userm:n==="assets"?assetsm:n==="mcp"?mcpm:n==="permissions"?{state:async()=>"granted"}:null}};
@@ -472,6 +475,9 @@ const L=n=>{let s="";n++;while(n){const m=(n-1)%26;s=String.fromCharCode(65+m)+s
 function errMsg(e){const c=e&&e.code;
   if(c==="needs_reauth"||c==="server_not_connected")return"Google Sheets isn't connected for you. Add the Google Sheets connector in Claude, then reload.";
   if(c==="approval_required")return"Approve access to Google Sheets when Claude asks, then try again.";
+  if(c==="network_error")return"The site couldn't reach its Google Apps Script. In Apps Script, set the deployment to Who has access: Anyone, deploy a New version, then reload this page.";
+  if(c==="bad_response")return"The script answered with a web page instead of data. This usually means the deployment isn't set to Anyone, or the new Code.gs wasn't deployed as a new version.";
+  if(c==="tool_error"&&/unknown_action|bad_request|bad_range|bad_collection/.test(e.message||""))return"The script is an older version and doesn't understand this page. Paste the latest Code.gs and deploy it as a new version.";
   if(c==="tool_error")return"Google Sheets refused that: "+String((e.message||"").slice(0,140));
   return"Couldn't reach Google Sheets just now ("+(c||"error")+"). Showing the last data. Writes may not have saved, so check the sheet before retrying."}
 function banner(msg,bad){const el=$("#sync");el.className="syn"+(bad?" bad":"");
